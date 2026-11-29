@@ -1,0 +1,445 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chess Pro Analyzer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#10151e;color:#edf2fa;
+ font-family:Arial,sans-serif;padding:18px
+}
+.container{max-width:950px;margin:auto}
+h1{text-align:center;margin:8px 0}
+.sub{text-align:center;color:#9eafc3;margin-bottom:22px}
+.layout{display:grid;grid-template-columns:minmax(280px,1.2fr) minmax(260px,.8fr);gap:20px}
+.panel{background:#1b2533;padding:16px;border-radius:15px}
+.board{
+ display:grid;grid-template-columns:repeat(8,1fr);
+ width:100%;aspect-ratio:1;border:4px solid #273547;
+ border-radius:5px;overflow:hidden
+}
+.square{
+ display:flex;align-items:center;justify-content:center;
+ aspect-ratio:1;position:relative;cursor:pointer;
+ font-size:clamp(25px,6vw,58px);user-select:none
+}
+.light{background:#ebd9b9;color:#171717}
+.dark{background:#77936b;color:#171717}
+.selected{background:#f6d34a!important}
+.target:after{
+ content:"";position:absolute;width:22%;height:22%;
+ background:#244c28;border-radius:50%;opacity:.65
+}
+.capture:after{
+ content:"";position:absolute;inset:3px;
+ border:5px solid #ad3939;border-radius:50%
+}
+.white-piece{color:#fff;text-shadow:1px 2px 3px #222}
+.black-piece{color:#171717;text-shadow:1px 1px 1px #fff}
+button{
+ background:#30435b;color:white;border:0;border-radius:9px;
+ padding:11px 14px;cursor:pointer;font-weight:bold
+}
+button:hover{filter:brightness(1.2)}
+button:disabled{opacity:.4;cursor:not-allowed}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+.toggle{background:#244c39}
+.toggle.off{background:#713c3c}
+.status{padding:12px;background:#263548;border-radius:9px;margin-bottom:12px}
+.info{background:#111b29;padding:13px;border-radius:10px;margin:10px 0}
+.info small{color:#9eafc3}
+.value{font-size:23px;font-weight:bold;margin-top:5px}
+.green{color:#69df9a}
+.yellow{color:#f5d36c}
+.red{color:#ff7777}
+.moves{
+ max-height:180px;overflow:auto;background:#111b29;
+ padding:10px;border-radius:9px;line-height:1.8
+}
+.moves span{margin-right:10px}
+.recommend{
+ background:#263c32;border:1px solid #477a5c;
+ padding:13px;border-radius:10px;margin-top:12px
+}
+input{background:#101923;color:white;padding:9px;border:1px solid #53647a;border-radius:7px;width:75px}
+select{background:#101923;color:white;padding:9px;border-radius:7px}
+.footer{text-align:center;color:#788ba1;font-size:12px;margin-top:20px}
+@media(max-width:650px){
+ .layout{grid-template-columns:1fr}
+ body{padding:10px}
+}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>♟ CHESS PRO</h1>
+<div class="sub">Chess Engine • Admin Assist • Brilliant Analyzer</div>
+
+<div class="layout">
+<section class="panel">
+ <div class="status" id="status">White to move</div>
+ <div class="board" id="board"></div>
+ <div class="controls">
+  <button onclick="undo()">↩ Back</button>
+  <button onclick="restart()">⟳ Restart</button>
+  <button onclick="analyze()">🔍 Analyze</button>
+ </div>
+ <div class="controls">
+  <button id="assist" class="toggle" onclick="toggleAssist()">ADMIN ASSIST: ON</button>
+  <button onclick="playBest()" id="playBest">▶ Play Best Move</button>
+ </div>
+ <div class="info">
+  <small>Move History</small>
+  <div class="moves" id="history">Belum ada langkah.</div>
+ </div>
+</section>
+
+<section class="panel">
+ <h3>📊 Stockfish Analyzer</h3>
+ <div class="info">
+  <small>Position Evaluation</small>
+  <div class="value" id="evaluation">--</div>
+ </div>
+ <div class="info">
+  <small>Best Move</small>
+  <div class="value green" id="bestmove">--</div>
+ </div>
+ <div class="info">
+  <small>Engine Depth</small>
+  <div class="value" id="depth">--</div>
+ </div>
+ <div class="info">
+  <small>Move Classification</small>
+  <div class="value" id="classification">--</div>
+ </div>
+ <div class="recommend" id="recommendation">
+  <b>💡 Admin Recommendation</b>
+  <p>Tekan Analyze untuk melihat rekomendasi Stockfish.</p>
+ </div>
+ <div class="info">
+  <small>Analysis Settings</small>
+  <p>
+   Depth:
+   <select id="depthInput">
+    <option value="10">10</option>
+    <option value="13">13</option>
+    <option value="15" selected>15</option>
+    <option value="18">18</option>
+   </select>
+  </p>
+  <small id="engineStatus">Engine siap digunakan.</small>
+ </div>
+</section>
+</div>
+<div class="footer">
+Chess Pro Analyzer • Powered by Stockfish analysis API
+</div>
+</div>
+
+<script>
+const game = new Chess();
+
+const pieces = {
+ K:"♔",Q:"♕",R:"♖",B:"♗",N:"♘",P:"♙",
+ k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"
+};
+
+let selected=null;
+let targets=[];
+let assist=true;
+let best=null;
+let lastEvaluation=null;
+let currentToken=0;
+let moveAnalysis={};
+let pending=false;
+
+function render(){
+ const board=document.getElementById("board");
+ board.innerHTML="";
+ const rows=game.board();
+
+ rows.forEach((row,r)=>{
+  row.forEach((piece,c)=>{
+   const sq="abcdefgh"[c]+(8-r);
+   const div=document.createElement("div");
+   div.className="square "+((r+c)%2?"dark":"light");
+
+   if(selected===sq)div.classList.add("selected");
+   if(targets.includes(sq)){
+    div.classList.add(game.get(sq)?"capture":"target");
+   }
+
+   if(piece){
+    const el=document.createElement("span");
+    el.textContent=pieces[piece.color==="w"?piece.type.toUpperCase():piece.type];
+    el.className=piece.color==="w"?"white-piece":"black-piece";
+    div.appendChild(el);
+   }
+
+   div.onclick=()=>clickSquare(sq);
+   board.appendChild(div);
+  });
+ });
+
+ updateStatus();
+ updateHistory();
+}
+
+function clickSquare(sq){
+ if(game.game_over()||pending)return;
+
+ const piece=game.get(sq);
+
+ if(selected && targets.includes(sq)){
+  let move;
+  try{
+   move=game.move({from:selected,to:sq,promotion:"q"});
+  }catch(e){move=null}
+
+  if(move){
+   selected=null;
+   targets=[];
+   render();
+   afterMove(move);
+   return;
+  }
+ }
+
+ if(piece && piece.color===game.turn()){
+  selected=sq;
+  targets=game.moves({square:sq,verbose:true}).map(m=>m.to);
+ }else{
+  selected=null;
+  targets=[];
+ }
+ render();
+}
+
+function updateStatus(){
+ let text="";
+ if(game.in_checkmate()){
+  text="♚ CHECKMATE! "+(game.turn()==="w"?"Black":"White")+" wins.";
+ }else if(game.in_draw()){
+  text="DRAW — Game over.";
+ }else{
+  text=(game.turn()==="w"?"White":"Black")+" to move";
+  if(game.in_check())text+=" — CHECK!";
+ }
+ document.getElementById("status").textContent=text;
+}
+
+function updateHistory(){
+ const history=game.history();
+ document.getElementById("history").innerHTML=
+ history.length?history.map((m,i)=>{
+  return `<span>${i%2===0?Math.floor(i/2)+1+". ":""}${m}</span>`;
+ }).join(" "):"Belum ada langkah.";
+}
+
+function toggleAssist(){
+ assist=!assist;
+ const b=document.getElementById("assist");
+ b.textContent="ADMIN ASSIST: "+(assist?"ON":"OFF");
+ b.classList.toggle("off",!assist);
+
+ if(!assist){
+  document.getElementById("recommendation").innerHTML=
+  "<b>Admin Assist OFF</b><p>Petunjuk langkah disembunyikan.</p>";
+ }else{
+  document.getElementById("recommendation").innerHTML=
+  "<b>Admin Assist ON</b><p>Tekan Analyze untuk meminta rekomendasi.</p>";
+ }
+ render();
+}
+
+async function stockfish(fen){
+ const depth=document.getElementById("depthInput").value;
+ const url="https://stockfish.online/api/s/v2.php?fen="+
+ encodeURIComponent(fen)+"&depth="+depth;
+
+ const response=await fetch(url);
+ if(!response.ok)throw Error("Server engine tidak merespons.");
+ const data=await response.json();
+ if(!data.success)throw Error("Analisis gagal.");
+ return data;
+}
+
+function getBest(data){
+ const match=(data.bestmove||"").match(/bestmove\s+([a-h][1-8][a-h][1-8][qrbn]?)/i);
+ return match?match[1]:null;
+}
+
+function displayEval(data){
+ if(data.mate!==null && data.mate!==undefined){
+  return "Mate in "+data.mate;
+ }
+ const n=Number(data.evaluation);
+ return (n>0?"+":"")+n.toFixed(2);
+}
+
+async function analyze(){
+ const token=++currentToken;
+ const fen=game.fen();
+
+ document.getElementById("engineStatus").textContent="Stockfish sedang berpikir...";
+ document.getElementById("bestmove").textContent="Analyzing...";
+ document.getElementById("depth").textContent="...";
+ pending=true;
+
+ try{
+  const data=await stockfish(fen);
+  if(token!==currentToken)return;
+
+  best=getBest(data);
+  lastEvaluation=Number(data.evaluation);
+
+  document.getElementById("evaluation").textContent=displayEval(data);
+  document.getElementById("bestmove").textContent=best||"--";
+  document.getElementById("depth").textContent=data.depth||"--";
+  document.getElementById("engineStatus").textContent="Analysis completed.";
+
+  if(assist){
+   document.getElementById("recommendation").innerHTML=
+    "<b>💡 Best Move Recommendation</b><p>"+
+    (best||"Tidak tersedia")+
+    "</p><small>Rekomendasi berdasarkan evaluasi Stockfish.</small>";
+  }
+ }catch(e){
+  document.getElementById("engineStatus").textContent="Error: "+e.message;
+ }finally{
+  if(token===currentToken)pending=false;
+ }
+}
+
+function toMoveObject(uci){
+ if(!uci)return null;
+ return {from:uci.slice(0,2),to:uci.slice(2,4),
+ promotion:uci[4]||"q"};
+}
+
+function playBest(){
+ if(!assist||!best||pending)return;
+ const move=game.move(toMoveObject(best));
+ if(move){
+  selected=null;
+  targets=[];
+  best=null;
+  render();
+  afterMove(move);
+ }
+}
+
+async function afterMove(move){
+ const fenAfter=game.fen();
+ const mover=move.color;
+ const token=++currentToken;
+ pending=true;
+
+ document.getElementById("classification").textContent="Analyzing...";
+ document.getElementById("engineStatus").textContent="Memeriksa kualitas langkah...";
+
+ try{
+  const [before,after]=await Promise.all([
+   stockfish(move.before),
+   stockfish(fenAfter)
+  ]);
+
+  if(token!==currentToken)return;
+
+  const sign=mover==="w"?1:-1;
+  const beforeEval=Number(before.evaluation)*sign;
+  const afterEval=Number(after.evaluation)*sign;
+  const loss=Math.max(0,beforeEval-afterEval);
+
+  // Klasifikasi heuristik berdasarkan perubahan evaluasi.
+  let label,color;
+
+  if(loss<=0.10){
+   // Brilliant memerlukan pemeriksaan pengorbanan material.
+   const material={p:1,n:3,b:3,r:5,q:9};
+   const sacrifice=move.captured &&
+      material[move.captured]>=3 &&
+      loss<=0.15;
+
+   if(sacrifice){
+    label="BRILLIANT ✨";color="green";
+   }else{
+    label="EXCELLENT";color="green";
+   }
+  }else if(loss<=0.30){
+   label="GREAT";color="green";
+  }else if(loss<=0.70){
+   label="GOOD";color="yellow";
+  }else{
+   label="BLUNDER";color="red";
+  }
+
+  document.getElementById("classification").textContent=label;
+  document.getElementById("classification").className="value "+color;
+  moveAnalysis[game.history().length]=label;
+
+  if(assist){
+   document.getElementById("recommendation").innerHTML=
+    "<b>Move Report</b><p>"+move.san+" — "+label+
+    "</p><small>Estimated evaluation loss: "+loss.toFixed(2)+
+    " pawns</small>";
+  }
+
+  document.getElementById("evaluation").textContent=displayEval(after);
+  document.getElementById("depth").textContent=after.depth||"--";
+  document.getElementById("bestmove").textContent=getBest(after)||"--";
+  best=getBest(after);
+
+  document.getElementById("engineStatus").textContent="Analysis completed.";
+ }catch(e){
+  document.getElementById("classification").textContent="Unavailable";
+  document.getElementById("engineStatus").textContent=e.message;
+ }finally{
+  if(token===currentToken)pending=false;
+ }
+}
+
+function undo(){
+ if(pending)return;
+ if(game.undo()){
+  currentToken++;
+  selected=null;
+  targets=[];
+  best=null;
+  render();
+  document.getElementById("classification").textContent="--";
+  document.getElementById("evaluation").textContent="--";
+  document.getElementById("bestmove").textContent="--";
+  document.getElementById("depth").textContent="--";
+  document.getElementById("engineStatus").textContent="Position restored.";
+ }
+}
+
+function restart(){
+ currentToken++;
+ pending=false;
+ game.reset();
+ selected=null;
+ targets=[];
+ best=null;
+ lastEvaluation=null;
+ moveAnalysis={};
+
+ document.getElementById("evaluation").textContent="--";
+ document.getElementById("bestmove").textContent="--";
+ document.getElementById("depth").textContent="--";
+ document.getElementById("classification").textContent="--";
+ document.getElementById("engineStatus").textContent="Engine siap digunakan.";
+ document.getElementById("recommendation").innerHTML=
+ "<b>💡 Admin Recommendation</b><p>Tekan Analyze untuk mulai.</p>";
+ render();
+}
+
+render();
+</script>
+</body>
+</html>
